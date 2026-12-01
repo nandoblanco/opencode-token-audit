@@ -17,6 +17,8 @@ Tokens started with a practical question: which projects are consuming the most 
 
 Tokens reads local session records and transcripts to make that audit easier. Use project folders to narrow the work being reviewed, or tag related sessions across folders to track a client, feature, or type of task. Sort sessions by token count to find the largest contributors, then inspect their token breakdowns. Desktop's `Per Tag` view brings tagged sessions together for a grouped comparison.
 
+Provider balances and subscription quotas are out of scope here. [opencode-usage-balance](https://github.com/nandoblanco/opencode-usage-balance) is a separate plugin that renders prepaid credit and subscription quota cards in `/usage`, the Desktop panel, and the CLI. The two packages do not import each other at runtime.
+
 ## Features
 
 | Feature | Details |
