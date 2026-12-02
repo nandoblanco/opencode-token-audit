@@ -1,6 +1,6 @@
 {
-  "name": "@nandoblanco/opencode-local-tokens",
-  "version": "0.1.3",
+  "name": "@nandoblanco/opencode-token-audit",
+  "version": "0.1.4",
   "publishConfig": {
     "access": "public"
   },
@@ -21,7 +21,7 @@
   "author": "nandoblanco",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nandoblanco/opencode-local-tokens.git"
+    "url": "git+https://github.com/nandoblanco/opencode-token-audit.git"
   },
   "type": "module",
   "bin": {

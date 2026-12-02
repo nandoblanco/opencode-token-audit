@@ -3,21 +3,25 @@ import type { TokenSummary } from "./summary.ts";
 import type {
   MatchedSessionRow,
   ModelTokenCounters,
+  ModelTokenStats,
   SessionHandoffResult,
   SessionStepStatus,
   SidecarSessionEntry,
   TagTokenStats,
   TokenCounters,
+  TokenSortMode,
   TokensReport,
 } from "./tokens.ts";
 export type {
   MatchedSessionRow,
   ModelTokenCounters,
+  ModelTokenStats,
   SessionHandoffResult,
   SessionStepStatus,
   SidecarSessionEntry,
   TagTokenStats,
   TokenCounters,
+  TokenSortMode,
   TokensReport,
 };
 export interface UsageSessionStatusInput {
@@ -44,6 +48,7 @@ export interface UsageTokensInput {
   model?: string;
   tag?: string;
   likedOnly?: boolean;
+  sort?: TokenSortMode;
   limit?: number;
 }
 
@@ -113,6 +118,10 @@ const tokensInputSchema = {
     model: { type: "string" },
     tag: { type: "string" },
     likedOnly: { type: "boolean" },
+    sort: {
+      type: "string",
+      enum: ["billed", "total", "steps", "updated", "newest", "oldest", "title", "relevance"],
+    },
     limit: { type: "number" },
   },
   additionalProperties: false,
@@ -152,7 +161,7 @@ const createHandoffInputSchema = {
 } as unknown as JsonSchema.JsonSchema<UsageCreateHandoffInput>;
 
 export const TokensRpc = {
-  id: "opencode-local-tokens",
+  id: "opencode-token-audit",
   methods: {
     summary: {
       input: anyObjectSchema as unknown as JsonSchema.JsonSchema<Record<string, never>>,

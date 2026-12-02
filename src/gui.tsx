@@ -9,27 +9,21 @@ import {
   type PanelTab,
   type PluginContext,
 } from "@opencode/plugin/gui";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import css from "./gui.css?inline";
 import {
   TokensRpc,
   type MatchedSessionRow,
+  type ModelTokenStats,
   type SessionStepStatus,
   type TagTokenStats,
   type TokenCounters,
+  type TokenSortMode,
   type TokensReport,
 } from "./rpc.ts";
 import type { TokenSummary } from "./summary.ts";
 
-export type TokenSortMode =
-  | "billed"
-  | "total"
-  | "steps"
-  | "updated"
-  | "newest"
-  | "oldest"
-  | "title"
-  | "relevance";
+export type { TokenSortMode };
 
 const TOKEN_SORT_LABELS: Record<TokenSortMode, string> = {
   billed: "Billed tokens",
@@ -66,7 +60,7 @@ function totalTokensWithCache(t: TokenCounters): number {
   return billedTokens(t) + (t.cacheRead || 0) + (t.cacheWrite || 0);
 }
 
-function formatDate(ts: number): string {
+function formatDate(ts?: number): string {
   if (!ts) return "";
   const d = new Date(ts);
   const yyyy = d.getFullYear();
@@ -75,6 +69,15 @@ function formatDate(ts: number): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const min = String(d.getMinutes()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+}
+
+function formatShortDate(ts?: number): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function resolveServerId(ctx: PluginContext): string {
@@ -135,7 +138,8 @@ function TokensSurface(props: TokensSurfaceProps) {
   const [tokensInput, setTokensInput] = createSignal(props.initialTokensInput ?? "");
   const [likedOnly, setLikedOnly] = createSignal(false);
   const [sortMode, setSortMode] = createSignal<TokenSortMode>("billed");
-  const [lowerViewTab, setLowerViewTab] = createSignal<"sessions" | "tags">("sessions");
+  const [lowerViewTab, setLowerViewTab] = createSignal<"sessions" | "models" | "tags">("sessions");
+  const [selectedModelIndex, setSelectedModelIndex] = createSignal(0);
   const [selectedTagIndex, setSelectedTagIndex] = createSignal(0);
   const [newTagInput, setNewTagInput] = createSignal("");
   const [mutatingTag, setMutatingTag] = createSignal(false);
@@ -161,6 +165,7 @@ function TokensSurface(props: TokensSurfaceProps) {
       const effectiveRaw = likedOnly() && !/\bliked\b|\*/i.test(raw) ? `${raw} liked`.trim() : raw;
       const res = await getRpcClient(props.ctx).tokens({
         rawInput: effectiveRaw,
+        sort: sortMode(),
         limit: 80,
       });
       if (res && Array.isArray(res.sessions)) {
@@ -175,6 +180,9 @@ function TokensSurface(props: TokensSurfaceProps) {
         setSelectedIndex((prev) =>
           Math.max(0, Math.min(prev, Math.max(0, res.sessions.length - 1)))
         );
+        setSelectedModelIndex((prev) =>
+          Math.max(0, Math.min(prev, Math.max(0, (res.sortedModels?.length ?? 1) - 1)))
+        );
         setSelectedTagIndex((prev) =>
           Math.max(0, Math.min(prev, Math.max(0, (res.topTags?.length ?? 1) - 1)))
         );
@@ -188,6 +196,7 @@ function TokensSurface(props: TokensSurfaceProps) {
   createEffect(() => {
     void tokensInput();
     void likedOnly();
+    void sortMode();
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       void loadTokensReport();
@@ -235,6 +244,43 @@ function TokensSurface(props: TokensSurfaceProps) {
   const selectedSession = createMemo<MatchedSessionRow | undefined>(
     () => matchedSessions()[selectedIndex()] ?? matchedSessions()[0]
   );
+
+  const modelRows = createMemo<Array<{ model: string; info: ModelTokenStats }>>(() => {
+    const rows = (report()?.sortedModels ?? []).map(([model, info]) => ({ model, info }));
+    const mode = sortMode();
+    rows.sort((a, b) => {
+      if (mode === "updated" || mode === "newest") {
+        const diff = (b.info.lastUsed || 0) - (a.info.lastUsed || 0);
+        if (diff !== 0) return diff;
+      } else if (mode === "oldest") {
+        const diff = (a.info.lastUsed || 0) - (b.info.lastUsed || 0);
+        if (diff !== 0) return diff;
+      } else if (mode === "total") {
+        const diff = totalTokensWithCache(b.info) - totalTokensWithCache(a.info);
+        if (diff !== 0) return diff;
+      } else if (mode === "steps") {
+        const diff = (b.info.turns || 0) - (a.info.turns || 0);
+        if (diff !== 0) return diff;
+      } else if (mode === "title") {
+        const cmp = a.model.localeCompare(b.model, undefined, { sensitivity: "base" });
+        if (cmp !== 0) return cmp;
+      }
+      return (b.info.total || 0) - (a.info.total || 0);
+    });
+    return rows;
+  });
+  const selectedModel = createMemo<{ model: string; info: ModelTokenStats } | undefined>(
+    () => modelRows()[selectedModelIndex()] ?? modelRows()[0]
+  );
+  const selectedModelSessions = createMemo<MatchedSessionRow[]>(() => {
+    const cur = selectedModel();
+    if (!cur) return [];
+    return matchedSessions().filter(
+      (s) =>
+        Object.prototype.hasOwnProperty.call(s.modelBreakdown || {}, cur.model) ||
+        (s.models || []).includes(cur.model)
+    );
+  });
 
   const tagRows = createMemo<Array<{ tag: string; info: TagTokenStats }>>(() =>
     (report()?.topTags ?? []).map(([tag, info]) => ({ tag, info }))
@@ -314,6 +360,18 @@ function TokensSurface(props: TokensSurfaceProps) {
     }
   }
 
+  function applyModelFilter(model: string) {
+    const cleaned = tokensInput()
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t && !/^(model|m):/i.test(t));
+    cleaned.push(`model:${model}`);
+    setTokensInput(cleaned.join(" "));
+    setSelectedIndex(0);
+    setLowerViewTab("sessions");
+    setView("list");
+  }
+
   function applyQuickTokenFilter(token: string) {
     const cur = tokensInput().trim();
     if (cur.toLowerCase().includes(token.toLowerCase())) {
@@ -375,7 +433,16 @@ function TokensSurface(props: TokensSurfaceProps) {
       const up = e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p");
       if (down || up) {
         e.preventDefault();
-        if (rows.length > 0) setSelectedIndex((i) => (down ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)));
+        const tab = lowerViewTab();
+        if (tab === "models") {
+          const count = modelRows().length;
+          if (count > 0) setSelectedModelIndex((i) => (down ? Math.min(count - 1, i + 1) : Math.max(0, i - 1)));
+        } else if (tab === "tags") {
+          const count = tagRows().length;
+          if (count > 0) setSelectedTagIndex((i) => (down ? Math.min(count - 1, i + 1) : Math.max(0, i - 1)));
+        } else if (rows.length > 0) {
+          setSelectedIndex((i) => (down ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)));
+        }
         const root = e.currentTarget as HTMLElement;
         requestAnimationFrame(() => root.querySelector(".olu-session-row--selected")?.scrollIntoView({ block: "nearest" }));
         return;
@@ -529,6 +596,18 @@ function TokensSurface(props: TokensSurfaceProps) {
                     <button
                       type="button"
                       role="tab"
+                      aria-selected={lowerViewTab() === "models"}
+                      class={`olu-segment ${lowerViewTab() === "models" ? "olu-segment--active" : ""}`}
+                      onClick={() => {
+                        setLowerViewTab("models");
+                        setView("list");
+                      }}
+                    >
+                      Per Model ({modelRows().length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
                       aria-selected={lowerViewTab() === "tags"}
                       class={`olu-segment ${lowerViewTab() === "tags" ? "olu-segment--active" : ""}`}
                       onClick={() => {
@@ -544,9 +623,200 @@ function TokensSurface(props: TokensSurfaceProps) {
             )}
           </Show>
 
-          <Show
-            when={lowerViewTab() === "sessions"}
-            fallback={
+          <Switch>
+            <Match when={lowerViewTab() === "models"}>
+              <div class="olu-split" data-view="per-model">
+                <div class="olu-col olu-col--list">
+                  <div class="olu-scroll">
+                    <Show
+                      when={modelRows().length > 0}
+                      fallback={<div class="olu-empty">No models matched the current filter.</div>}
+                    >
+                      <div class="olu-session-list">
+                        <For each={modelRows()}>
+                          {(row, idx) => {
+                            const sharePct = () => {
+                              const grand = billedTokens(
+                                report()?.totals ?? { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+                              );
+                              if (!grand || grand <= 0) return 0;
+                              return Math.min(100, Math.round((row.info.total / grand) * 100));
+                            };
+                            const sessCount = () => row.info.sessions ?? 0;
+                            return (
+                              <button
+                                type="button"
+                                class={`olu-session-row ${
+                                  idx() === selectedModelIndex() ? "olu-session-row--selected" : ""
+                                }`}
+                                onClick={() => {
+                                  setSelectedModelIndex(idx());
+                                  setView("detail");
+                                }}
+                              >
+                                <div class="olu-session-top">
+                                  <div class="olu-session-title-wrap">
+                                    <span class="olu-session-title" title={row.model}>
+                                      {row.model}
+                                    </span>
+                                    <span class="olu-badge">{sharePct()}%</span>
+                                  </div>
+                                  <span class="olu-session-billed">
+                                    {fmtCompact(row.info.total)}
+                                  </span>
+                                </div>
+                                <div class="olu-session-sub">
+                                  <span>
+                                    {sessCount()} {sessCount() === 1 ? "session" : "sessions"} ·{" "}
+                                    {(row.info.turns ?? 0).toLocaleString()} steps
+                                  </span>
+                                  <span
+                                    title={
+                                      row.info.lastUsed
+                                        ? `Last used ${formatDate(row.info.lastUsed)}`
+                                        : undefined
+                                    }
+                                  >
+                                    {row.info.lastUsed
+                                      ? `Last ${formatShortDate(row.info.lastUsed)}`
+                                      : `w/Cache ${fmtCompact(totalTokensWithCache(row.info))}`}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+
+                <div class="olu-col">
+                  <div class="olu-scroll">
+                    <Show
+                      when={selectedModel()}
+                      fallback={<div class="olu-empty">Select a model to inspect its token breakdown.</div>}
+                    >
+                      {(selModel) => (
+                        <div class="olu-detail-pane">
+                          <div class="olu-detail-header">
+                            <button type="button" class="olu-back" onClick={() => setView("list")}>← Back</button>
+                            <div>
+                              <h4 class="olu-detail-title">{selModel().model}</h4>
+                              <div class="olu-detail-meta">
+                                {selModel().info.sessions ?? 0}{" "}
+                                {(selModel().info.sessions ?? 0) === 1 ? "session" : "sessions"} ·{" "}
+                                {(selModel().info.turns ?? 0).toLocaleString()} steps
+                                {selModel().info.lastUsed
+                                  ? ` · Last used ${formatDate(selModel().info.lastUsed)}`
+                                  : ""}
+                              </div>
+                            </div>
+                            <div class="olu-detail-actions">
+                              <ui.Button
+                                variant="neutral"
+                                size="small"
+                                onClick={() => applyModelFilter(selModel().model)}
+                              >
+                                Filter Per Session
+                              </ui.Button>
+                            </div>
+                          </div>
+
+                          <div class="olu-kpi-row">
+                            <div class="olu-kpi-card">
+                              <span class="olu-kpi-label">Billed Tokens</span>
+                              <span class="olu-kpi-value">{fmtCompact(selModel().info.total)}</span>
+                            </div>
+                            <div class="olu-kpi-card">
+                              <span class="olu-kpi-label">Total w/ Cache</span>
+                              <span class="olu-kpi-value">
+                                {fmtCompact(totalTokensWithCache(selModel().info))}
+                              </span>
+                            </div>
+                            <div class="olu-kpi-card">
+                              <span class="olu-kpi-label">Sessions / Steps</span>
+                              <span class="olu-kpi-value">
+                                {selModel().info.sessions ?? 0} /{" "}
+                                {(selModel().info.turns ?? 0).toLocaleString()}
+                              </span>
+                            </div>
+                            <div class="olu-kpi-card">
+                              <span class="olu-kpi-label">Input / Output</span>
+                              <span class="olu-kpi-value">
+                                {fmtCompact(selModel().info.input ?? 0)} /{" "}
+                                {fmtCompact(selModel().info.output ?? 0)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div class="olu-section-card">
+                            <span class="olu-section-title">
+                              Sessions Using {selModel().model} ({selectedModelSessions().length})
+                            </span>
+                            <Show
+                              when={selectedModelSessions().length > 0}
+                              fallback={
+                                <div class="olu-empty">
+                                  None of the {matchedSessions().length} loaded sessions used this model. Use Filter Per Session to list all {selModel().info.sessions ?? 0}.
+                                </div>
+                              }
+                            >
+                              <div class="olu-table-wrap">
+                                <table class="olu-table">
+                                  <thead>
+                                    <tr>
+                                      <th>Session</th>
+                                      <th>Project</th>
+                                      <th>Updated</th>
+                                      <th>Steps</th>
+                                      <th>Billed</th>
+                                      <th>w/Cache</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    <For each={selectedModelSessions()}>
+                                      {(s) => {
+                                        const mb = () => s.modelBreakdown?.[selModel().model];
+                                        return (
+                                          <tr
+                                            class="olu-clickable-row"
+                                            onClick={() => {
+                                              const idx = matchedSessions().findIndex((m) => m.id === s.id);
+                                              if (idx >= 0) setSelectedIndex(idx);
+                                              setLowerViewTab("sessions");
+                                              setView("detail");
+                                            }}
+                                            onDblClick={() => openSession(s)}
+                                          >
+                                            <td class="olu-model-cell" title={s.smartTitle}>
+                                              {s.smartTitle}
+                                            </td>
+                                            <td>{s.project}</td>
+                                            <td title={formatDate(s.timeUpdated)}>
+                                              {formatShortDate(s.timeUpdated)}
+                                            </td>
+                                            <td>{mb()?.turns ?? (s.steps || s.turns)}</td>
+                                            <td>{fmtCompact(billedTokens(mb() ?? s.tokens))}</td>
+                                            <td>{fmtCompact(totalTokensWithCache(mb() ?? s.tokens))}</td>
+                                          </tr>
+                                        );
+                                      }}
+                                    </For>
+                                  </tbody>
+                                </table>
+                              </div>
+                            </Show>
+                          </div>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+                </div>
+              </div>
+            </Match>
+
+            <Match when={lowerViewTab() === "tags"}>
               <div class="olu-split" data-view="per-tag">
                 <div class="olu-col olu-col--list">
                   <div class="olu-scroll">
@@ -587,8 +857,16 @@ function TokensSurface(props: TokensSurfaceProps) {
                                     {row.info.count} {row.info.count === 1 ? "session" : "sessions"} ·{" "}
                                     {(row.info.steps ?? 0).toLocaleString()} steps
                                   </span>
-                                  <span>
-                                    w/Cache {fmtCompact(row.info.total ?? row.info.billed)}
+                                  <span
+                                    title={
+                                      row.info.lastUsed
+                                        ? `Last used ${formatDate(row.info.lastUsed)}`
+                                        : undefined
+                                    }
+                                  >
+                                    {row.info.lastUsed
+                                      ? `Last ${formatShortDate(row.info.lastUsed)}`
+                                      : `w/Cache ${fmtCompact(row.info.total ?? row.info.billed)}`}
                                   </span>
                                 </div>
                               </button>
@@ -614,6 +892,9 @@ function TokensSurface(props: TokensSurfaceProps) {
                               <h4 class="olu-detail-title">#{selTag().tag}</h4>
                               <div class="olu-detail-meta">
                                 {selTag().info.count} tagged sessions · {(selTag().info.steps ?? 0).toLocaleString()} steps
+                                {selTag().info.lastUsed
+                                  ? ` · Last used ${formatDate(selTag().info.lastUsed)}`
+                                  : ""}
                               </div>
                             </div>
                             <div class="olu-detail-actions">
@@ -673,6 +954,7 @@ function TokensSurface(props: TokensSurfaceProps) {
                                     <tr>
                                       <th>Session</th>
                                       <th>Project</th>
+                                      <th>Updated</th>
                                       <th>Steps</th>
                                       <th>Billed</th>
                                       <th>w/Cache</th>
@@ -687,6 +969,7 @@ function TokensSurface(props: TokensSurfaceProps) {
                                             const idx = matchedSessions().findIndex((m) => m.id === s.id);
                                             if (idx >= 0) setSelectedIndex(idx);
                                             setLowerViewTab("sessions");
+                                            setView("detail");
                                           }}
                                           onDblClick={() => openSession(s)}
                                         >
@@ -694,6 +977,9 @@ function TokensSurface(props: TokensSurfaceProps) {
                                             {s.smartTitle}
                                           </td>
                                           <td>{s.project}</td>
+                                          <td title={formatDate(s.timeUpdated)}>
+                                            {formatShortDate(s.timeUpdated)}
+                                          </td>
                                           <td>{s.steps || s.turns}</td>
                                           <td>{fmtCompact(billedTokens(s.tokens))}</td>
                                           <td>{fmtCompact(totalTokensWithCache(s.tokens))}</td>
@@ -711,8 +997,9 @@ function TokensSurface(props: TokensSurfaceProps) {
                   </div>
                 </div>
               </div>
-            }
-          >
+            </Match>
+
+            <Match when={lowerViewTab() === "sessions"}>
           <div class="olu-split" data-view="per-session">
             <div class="olu-col olu-col--list">
               <div class="olu-scroll">
@@ -748,10 +1035,13 @@ function TokensSurface(props: TokensSurfaceProps) {
                             </span>
                           </div>
                           <div class="olu-session-sub">
-                            <span>
+                            <span title={`${s.shortId} · ${s.project}`}>
                               {s.shortId} · {s.project}
                             </span>
-                            <span>
+                            <span title={formatDate(s.timeUpdated)}>
+                              {formatShortDate(s.timeUpdated)
+                                ? `${formatShortDate(s.timeUpdated)} · `
+                                : ""}
                               {s.turnScoped
                                 ? `${s.turns}/${s.totalSessionTurns} turns`
                                 : `${s.steps || s.turns} steps`}{" "}
@@ -910,7 +1200,16 @@ function TokensSurface(props: TokensSurfaceProps) {
                             <tbody>
                               <For each={Object.entries(sel().modelBreakdown)}>
                                 {([modelName, mb]) => (
-                                  <tr>
+                                  <tr
+                                    class="olu-clickable-row"
+                                    title={`Inspect ${modelName} in Per Model`}
+                                    onClick={() => {
+                                      const idx = modelRows().findIndex((m) => m.model === modelName);
+                                      if (idx >= 0) setSelectedModelIndex(idx);
+                                      setLowerViewTab("models");
+                                      setView("detail");
+                                    }}
+                                  >
                                     <td class="olu-model-cell" title={modelName}>
                                       {modelName}
                                     </td>
@@ -931,7 +1230,8 @@ function TokensSurface(props: TokensSurfaceProps) {
               </div>
             </div>
           </div>
-          </Show>
+            </Match>
+          </Switch>
         </div>
     </div>
   );

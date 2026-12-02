@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4 (2026-12-01)
+
+- Renamed the GitHub repository, package, server/TUI/RPC identity, and installer to `opencode-token-audit`. Kept `/tokens`, `/handoff`, the `opencode-tokens` executable, and existing configuration/data paths unchanged. Rebuilt the Desktop GUI bundle for the new RPC identity.
+- Installer replaces legacy npm, GitHub, and local-directory entries with the new package while preserving options and JSONC comments. Legacy version pins and GitHub refs map to the current release; conflicting installations fail without changing configuration instead of creating duplicate entries (`cli.js`, `test/install.test.ts`).
+- Restored the TUI browser fixture's `TextAttributes.BOLD` mock so the real terminal component can initialize during release verification (`test/tui-browser.mjs`).
+- Added a dedicated `Per Model` breakdown tab in Desktop Token Audit with exact per-model billed/cache tokens (no cross-model double-counting on multi-model sessions), session count, last-used date/time, one-click `Filter Per Session`, and clickable model rows in `Session Model Breakdown` (`src/tokens.ts`, `src/gui.tsx`, `src/gui.css`).
+- Fixed Desktop session sorting to pass `sort` over RPC (`UsageTokensInput.sort` in `src/rpc.ts`, forwarded in `src/server.ts`) so `Recently updated` and other sorts apply before the 80-session slice instead of dropping recent low-token sessions.
+- Added last-updated dates to `Per Session` list rows, `Per Model` and `Per Tag` list/detail metadata (`lastUsed` on `ModelTokenStats` and `TagTokenStats`), and an `Updated` column in the `Per Model` and `Per Tag` session breakdown tables (`src/tokens.ts`, `src/gui.tsx`, `src/gui.css`). Rebuilt `dist/gui-experimental.cjs`.
+
 ## 0.1.3 (2026-11-26)
 
 - Added OpenCode Desktop (`assets/screenshot.png`) and OpenCode TUI (`assets/screenshot-tui.png`) preview screenshots side by side with full-size links and a Playwright capture note in `README.md`, and packaged both in `package.json` `"files"`.

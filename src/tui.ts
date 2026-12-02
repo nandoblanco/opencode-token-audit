@@ -851,7 +851,7 @@ function TokensDialog(props: {
 }
 
 export const tui = {
-  id: "opencode-local-tokens",
+  id: "opencode-token-audit",
   async setup(context: TuiPluginContext) {
     activeContext = context;
 

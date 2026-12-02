@@ -1,10 +1,10 @@
-# opencode-local-tokens
+# opencode-token-audit
 
 **Local token auditing and model-aware session handoff for OpenCode V2**, built to find which projects consume the most tokens by project folder or tag. Compare token totals, drill into individual sessions, and separate input, output, reasoning, and cache activity. Search, sorting, and manual tags help trace the largest totals back to the work behind them.
 
 | OpenCode Desktop | OpenCode TUI |
 | :---: | :---: |
-| [![opencode-local-tokens Desktop preview](./assets/screenshot.png)](./assets/screenshot.png) | [![opencode-local-tokens TUI preview](./assets/screenshot-tui.png)](./assets/screenshot-tui.png) |
+| [![opencode-token-audit Desktop preview](./assets/screenshot.png)](./assets/screenshot.png) | [![opencode-token-audit TUI preview](./assets/screenshot-tui.png)](./assets/screenshot-tui.png) |
 | [View full size](./assets/screenshot.png) | [View full size](./assets/screenshot-tui.png) |
 
 *Note: Previews were rendered in headless Chromium via Playwright from the plugin's actual Desktop (`dist/gui-experimental.cjs`) and TUI (`src/tui.ts`) UI code using synthetic fixture data and a simulated host frame, rather than captured from a live OpenCode window or terminal.*
@@ -15,7 +15,7 @@ Handoff connects that audit to the next step: continuing work when a conversatio
 
 Tokens started with a practical question: which projects are consuming the most tokens, and what work is driving those totals? Session-by-session counters make that hard to see when work spans multiple conversations or folders.
 
-Tokens reads local session records and transcripts to make that audit easier. Use project folders to narrow the work being reviewed, or tag related sessions across folders to track a client, feature, or type of task. Sort sessions by token count to find the largest contributors, then inspect their token breakdowns. Desktop's `Per Tag` view brings tagged sessions together for a grouped comparison.
+Tokens reads local session records and transcripts to make that audit easier. Use project folders to narrow the work being reviewed, or tag related sessions across folders to track a client, feature, or type of task. Sort sessions by token count to find the largest contributors, then inspect their token breakdowns. Desktop's `Per Model` and `Per Tag` views bring related sessions together for grouped comparisons.
 
 Provider balances and subscription quotas are out of scope here. [opencode-usage-balance](https://github.com/nandoblanco/opencode-usage-balance) is a separate plugin that renders prepaid credit and subscription quota cards in `/usage`, the Desktop panel, and the CLI. The two packages do not import each other at runtime.
 
@@ -25,34 +25,37 @@ Provider balances and subscription quotas are out of scope here. [opencode-usage
 | :--- | :--- |
 | Analytics | Input, output, reasoning, cache-read and cache-write counters; 30-day and all-time summaries |
 | Session search & sort | Topic search, folder-based projects, configurable keyword tags, model/tag filters, likes, notes, turn-scoped matching, and sorting (`Billed tokens`, `Total w/ cache`, `Steps`, `Recently updated`, `Newest created`, `Oldest created`, `Title A-Z`, `Relevance`) |
-| Manual tagging & Per-Tag view | Terminal add/remove tag editor; Desktop `+ Tag` and removable `#tag ×` chips plus lower split-view tabs (`Per Session` and `Per Tag`) |
+| Model and tag breakdowns | Desktop `Per Session`, `Per Model`, and `Per Tag` tabs; exact per-model token totals, session counts, last-used dates, and `Filter Per Session` drill-down |
+| Manual tagging | Terminal add/remove tag editor; Desktop `+ Tag` and removable `#tag ×` chips |
 | Local sources | OpenCode SQLite plus standalone Claude Code and Codex JSONL transcripts |
 | Context status | Latest recorded request compared with the exact configured model capacity; warning at 75%, high at 90% |
 | Handoff | Structured working-state tool, explicit predecessor history, save/copy continuation, measurement-only sidecars |
 
 ## Installation
 
+Version `0.1.4` is the first release under `@nandoblanco/opencode-token-audit`. The `install` helper replaces legacy npm, GitHub, and local-directory entries while preserving options and JSONC comments. Legacy version pins and GitHub refs map to the current release (`0.1.4`); unpinned entries stay unpinned. If multiple old/new installations exist, the helper leaves configuration unchanged and asks you to keep one entry with your preferred options before retrying. `/tokens`, `/handoff`, the `opencode-tokens` executable, and existing configuration/data paths are unchanged.
+
 ### Option 1: OpenCode Plugin CLI (Recommended)
 
 Install with OpenCode's native plugin CLI. OpenCode downloads the package from npm (or GitHub) into its own cache automatically and adds one entry to `~/.config/opencode/opencode.jsonc` that loads the server tools, `/tokens` and `/handoff` TUI commands, and Desktop panel together:
 
 ```sh
-opencode plugin add @nandoblanco/opencode-local-tokens
+opencode plugin add @nandoblanco/opencode-token-audit
 # Auto-update on startup and every 24 hours:
-opencode plugin add @nandoblanco/opencode-local-tokens@latest
+opencode plugin add @nandoblanco/opencode-token-audit@latest
 # Or install directly from GitHub:
-opencode plugin add github:nandoblanco/opencode-local-tokens
+opencode plugin add github:nandoblanco/opencode-token-audit
 ```
 
 ### Option 2: Manual Configuration
 
-Add `@nandoblanco/opencode-local-tokens` to `"plugins"` in the global `~/.config/opencode/opencode.jsonc` (or project `./opencode.jsonc` / `./.opencode/opencode.jsonc`). OpenCode fetches the npm package automatically and loads the server, TUI, and Desktop parts from this single entry (no manual `npm install` or separate `cli.json` entry is required):
+Add `@nandoblanco/opencode-token-audit` to `"plugins"` in the global `~/.config/opencode/opencode.jsonc` (or project `./opencode.jsonc` / `./.opencode/opencode.jsonc`). OpenCode fetches the npm package automatically and loads the server, TUI, and Desktop parts from this single entry (no manual `npm install` or separate `cli.json` entry is required):
 
 ```jsonc
 {
 	"plugins": [
 		{
-			"package": "@nandoblanco/opencode-local-tokens",
+			"package": "@nandoblanco/opencode-token-audit",
 			"options": {
 				"cacheAlerts": false
 			}
@@ -66,18 +69,18 @@ Add `@nandoblanco/opencode-local-tokens` to `"plugins"` in the global `~/.config
 Run the package CLI once via `npx` to register the plugin in `~/.config/opencode/opencode.jsonc`:
 
 ```sh
-npx @nandoblanco/opencode-local-tokens install
+npx @nandoblanco/opencode-token-audit install
 # Or opt into prompt-cache alerts during setup:
-npx @nandoblanco/opencode-local-tokens install --cache-alerts
+npx @nandoblanco/opencode-token-audit install --cache-alerts
 ```
 
 ### Option 4: From a Local Directory
 
-Clone this repository, run `npm ci` and `npm run build:gui` after GUI source changes, then reference the package directory in `opencode.jsonc` (or place the directory inside `~/.config/opencode/plugins/` or `.opencode/plugins/`):
+Clone this repository, run `npm install` and `npm run build:gui` after GUI source changes, then reference the package directory in `opencode.jsonc` (or place the directory inside `~/.config/opencode/plugins/` or `.opencode/plugins/`):
 
 ```json
 {
-	"plugins": ["file:///path/to/opencode-local-tokens"]
+	"plugins": ["file:///path/to/opencode-token-audit"]
 }
 ```
 
@@ -95,7 +98,7 @@ Prompt-cache expiry banners and their countdown clocks are **off by default** in
 {
   "plugins": [
     {
-      "package": "@nandoblanco/opencode-local-tokens",
+      "package": "@nandoblanco/opencode-token-audit",
       "options": { "cacheAlerts": true }
     }
   ]
@@ -127,7 +130,7 @@ For a handoff, ask the agent to save current working state, run `/handoff`, manu
 
 ## Terminal Controls (`/tokens`)
 
-The terminal explorer keeps search, sort controls, and matched totals on separate lines. Type to filter the session list. Tags and likes are shared with Desktop through the same local sidecar; Desktop's `Per Tag` tab and clickable tag chips are not terminal controls.
+The terminal explorer keeps search, sort controls, and matched totals on separate lines. Type to filter the session list. Tags and likes are shared with Desktop through the same local sidecar; Desktop's `Per Model` and `Per Tag` tabs and clickable filter chips are not terminal controls.
 
 | Key | Action |
 | :--- | :--- |

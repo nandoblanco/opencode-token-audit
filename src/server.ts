@@ -44,6 +44,7 @@ export async function executeTokensQuery(
       model: input.model ?? parsed.model,
       tag: input.tag ?? parsed.tag,
       likedOnly: input.likedOnly ?? parsed.likedOnly,
+      sort: input.sort,
       limit,
     });
     return JSON.parse(JSON.stringify(report)) as TokensReport;
@@ -138,7 +139,7 @@ function fmtCompactTok(n: number): string {
 }
 
 export const server: Plugin.Definition = {
-  id: "opencode-local-tokens",
+  id: "opencode-token-audit",
   async setup(ctx) {
     await ctx.session.hook("context", event => {
       event.system.push({ type: "text", text: "Before a requested session handoff, save working state with handoff_checkpoint (goal, constraints, decisions, verified evidence, unfinished work, failures, pending requests, nextStep); use handoff_history to search predecessor sessions. These tools do not authorize an automatic handoff." });
@@ -177,7 +178,7 @@ export const server: Plugin.Definition = {
           measureHandoff(event.data.sessionID, "idle");
         }
       } catch (error) {
-        if (!measurements.signal.aborted) console.warn("[opencode-local-tokens] Measurement subscription unavailable.");
+        if (!measurements.signal.aborted) console.warn("[opencode-token-audit] Measurement subscription unavailable.");
       }
     })();
 

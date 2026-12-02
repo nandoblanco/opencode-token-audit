@@ -17,7 +17,7 @@ const rpc = {
 };
 const ctx = {
   options: JSON.parse(decodeURIComponent(location.hash.slice(1) || "{}")),
-  id: "opencode-local-tokens", ui: {},
+  id: "opencode-token-audit", ui: {},
   t: (key: string) => key,
   sessions: { current: () => ({ id: "ses_fixture", server: { id: "fixture", client: { rpc: () => rpc } } }) },
   servers: { list: () => [] },

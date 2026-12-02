@@ -189,6 +189,12 @@ export interface SessionHandoffResult {
   markdown: string;
 }
 
+export interface ModelTokenStats extends ModelTokenCounters {
+  total: number;
+  sessions?: number;
+  lastUsed?: number;
+}
+
 export interface TagTokenStats {
   count: number;
   billed: number;
@@ -197,6 +203,7 @@ export interface TagTokenStats {
   input?: number;
   output?: number;
   cacheRead?: number;
+  lastUsed?: number;
 }
 
 export interface TokensReport {
@@ -205,7 +212,7 @@ export interface TokensReport {
     turns: number;
     scopedSessions: number;
   };
-  sortedModels: Array<[string, ModelTokenCounters & { total: number }]>;
+  sortedModels: Array<[string, ModelTokenStats]>;
   sortedProjects: Array<[string, { sessions: number; turns: number; billed: number; total: number }]>;
   topTags: Array<[string, TagTokenStats]>;
   sessions: MatchedSessionRow[];
@@ -1502,7 +1509,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
 
     let sidecarDirty = false;
     const matchedSessions: MatchedSessionRow[] = [];
-    const globalModelTotals: Record<string, ModelTokenCounters> = {};
+    const globalModelTotals: Record<string, ModelTokenCounters & { sessions: number; lastUsed: number }> = {};
     const globalProjectTotals: Record<string, TokenCounters & { sessions: number; turns: number }> = {};
     const globalTagCounts: Record<string, TagTokenStats> = {};
     const grandTokens = emptyTokens();
@@ -1671,10 +1678,17 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
       addTokens(grandTokens, activeTokens);
       grandTurns += activeTurnsCount;
 
+      const sessionTs = s.time_updated || s.time_created || 0;
       for (const [mk, mv] of Object.entries(activeModels)) {
-        if (!globalModelTotals[mk]) globalModelTotals[mk] = { ...emptyTokens(), turns: 0 };
+        if (!globalModelTotals[mk]) {
+          globalModelTotals[mk] = { ...emptyTokens(), turns: 0, sessions: 0, lastUsed: 0 };
+        }
         addTokens(globalModelTotals[mk], mv);
         globalModelTotals[mk].turns += mv.turns || 0;
+        globalModelTotals[mk].sessions += 1;
+        if (sessionTs > globalModelTotals[mk].lastUsed) {
+          globalModelTotals[mk].lastUsed = sessionTs;
+        }
       }
 
       if (!globalProjectTotals[entry.project]) {
@@ -1696,6 +1710,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
             input: 0,
             output: 0,
             cacheRead: 0,
+            lastUsed: 0,
           };
         }
         globalTagCounts[tag].count += 1;
@@ -1705,6 +1720,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
         globalTagCounts[tag].input = (globalTagCounts[tag].input || 0) + activeTokens.input;
         globalTagCounts[tag].output = (globalTagCounts[tag].output || 0) + activeTokens.output;
         globalTagCounts[tag].cacheRead = (globalTagCounts[tag].cacheRead || 0) + activeTokens.cacheRead;
+        globalTagCounts[tag].lastUsed = Math.max(globalTagCounts[tag].lastUsed || 0, sessionTs);
       }
 
       matchedSessions.push({
@@ -1741,7 +1757,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
     });
 
     const sortedModels = Object.entries(globalModelTotals)
-      .map(([k, v]) => [k, { ...v, total: billedTokens(v) }] as [string, ModelTokenCounters & { total: number }])
+      .map(([k, v]) => [k, { ...v, total: billedTokens(v) }] as [string, ModelTokenStats])
       .sort((a, b) => b[1].total - a[1].total);
 
     const sortedProjects = Object.entries(globalProjectTotals)

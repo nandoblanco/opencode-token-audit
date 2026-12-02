@@ -7,6 +7,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 const cliName = "open" + "code";
+const packageVersion = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 
 export function resolveConfigDir(explicitDir) {
   if (explicitDir) {
@@ -154,11 +155,49 @@ function addPluginToJsoncFile(filePath, defaultSchema, pluginEntryStr, matchSubs
   }
 
   const raw = fs.readFileSync(filePath, "utf8");
+  const span = findPluginsArraySpan(raw);
+  if (span) {
+    const inside = raw.slice(span.openBracketIdx + 1, span.closeBracketIdx);
+    let depth = 0;
+    let previous = "";
+    let beforePrevious = "";
+    const replacements = [];
+    let tokenEntries = 0;
+    for (const match of inside.matchAll(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|[{}\[\]:,]/g)) {
+      const token = match[0];
+      if (token.startsWith("/")) continue;
+      if (token.startsWith('"') && (depth === 0 || (depth === 1 && previous === ":" && beforePrevious === '"package"'))) {
+        const value = JSON.parse(token);
+        const legacyPackage = /^(?:@nandoblanco\/)?opencode-local-tokens(@.*)?$/.exec(value);
+        const legacyGitHub = /^github:nandoblanco\/opencode-local-tokens(#.*)?$/.exec(value);
+        const legacyDirectory = /[\\/]opencode-local-tokens[\\/]?$/.test(value);
+        if (legacyPackage || legacyGitHub || legacyDirectory) {
+          tokenEntries++;
+          const pinned = legacyPackage?.[1] || legacyGitHub?.[1];
+          replacements.push({ start: match.index, length: token.length, value: JSON.stringify("@nandoblanco/opencode-token-audit" + (pinned ? "@" + packageVersion : "")) });
+        } else if (/^(?:@nandoblanco\/)?opencode-token-audit(?:@.*)?$/.test(value) || /^github:nandoblanco\/opencode-token-audit(?:#.*)?$/.test(value) || /[\\/]opencode-token-audit[\\/]?$/.test(value)) {
+          tokenEntries++;
+        }
+      }
+      if (token === "{" || token === "[") depth++;
+      if (token === "}" || token === "]") depth--;
+      beforePrevious = previous;
+      previous = token;
+    }
+    if (replacements.length) {
+      if (tokenEntries > 1) throw new Error("Multiple Token Audit entries: keep one entry with your preferred options, then rerun install. Configuration was not changed.");
+      let updated = inside;
+      for (const replacement of replacements.reverse()) {
+        updated = updated.slice(0, replacement.start) + replacement.value + updated.slice(replacement.start + replacement.length);
+      }
+      fs.writeFileSync(filePath, raw.slice(0, span.openBracketIdx + 1) + updated + raw.slice(span.closeBracketIdx), "utf8");
+      return "updated";
+    }
+  }
   if (raw.includes(matchSubstr)) {
     return "already-present";
   }
 
-  const span = findPluginsArraySpan(raw);
   if (span) {
     const { openBracketIdx, closeBracketIdx } = span;
     const insideRaw = raw.slice(openBracketIdx + 1, closeBracketIdx);
@@ -215,8 +254,8 @@ export async function installPlugin(options) {
   const configDir = resolveConfigDir(opts.configDir);
   fs.mkdirSync(configDir, { recursive: true });
 
-  const pkgName = "@nandoblanco/opencode-local-tokens";
-  const matchKey = "opencode-local-tokens";
+  const pkgName = "@nandoblanco/opencode-token-audit";
+  const matchKey = "opencode-token-audit";
   const entryStr = opts.cacheAlerts === true
     ? JSON.stringify({ package: pkgName, options: { cacheAlerts: true } })
     : JSON.stringify(pkgName);
@@ -271,7 +310,7 @@ if (isDirectRun) {
     }
     installPlugin({ configDir, cacheAlerts })
       .then((res) => {
-        console.log("opencode-local-tokens installed:");
+        console.log("opencode-token-audit installed:");
         console.log("  Config file: " + res.serverConfigFile + " (" + res.serverStatus + ")");
       })
       .catch((err) => {

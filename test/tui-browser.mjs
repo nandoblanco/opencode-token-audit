@@ -17,7 +17,7 @@ const server = await createServer({ configFile: false, resolve: { conditions: ["
   if (importer?.replaceAll("\\", "/").endsWith("/src/tui.ts") && id === "./tokens.ts") return local("./tui-browser-tokens.ts");
   if (importer?.replaceAll("\\", "/").endsWith("/src/tui.ts") && id === "./prepare-handoff.ts") return "virtual:tui-handoff";
 }, load(id) {
-  if (id === "virtual:tui-core") return 'export const RGBA = { fromInts: (r,g,b,a) => `rgba(${r},${g},${b},${a/255})` };';
+  if (id === "virtual:tui-core") return 'export const RGBA = { fromInts: (r,g,b,a) => `rgba(${r},${g},${b},${a/255})` }; export const TextAttributes = { BOLD: 1 };';
   if (id === "virtual:tui-handoff") return "export async function prepareHandoff() {}";
 } }], server: { host: "127.0.0.1", port: 5197, strictPort: true, hmr: false } });
 await server.listen();

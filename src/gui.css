@@ -719,6 +719,20 @@
   gap: 8px;
   font-size: 11px;
   color: var(--v2-text-text-muted);
+  min-width: 0;
+}
+
+.olu-session-sub > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.olu-session-sub > span:last-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .olu-badge {

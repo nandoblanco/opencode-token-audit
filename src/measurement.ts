@@ -79,7 +79,7 @@ export function measureHandoff(sessionId: string, phase: "checkpoint" | "handoff
       writeFileSync(path, JSON.stringify(record, null, 2));
     }
   } catch (error) {
-    console.warn("[opencode-local-tokens] Measurement unavailable:", error instanceof Error ? error.name : "unknown error");
+    console.warn("[opencode-token-audit] Measurement unavailable:", error instanceof Error ? error.name : "unknown error");
   } finally {
     db?.close();
   }
