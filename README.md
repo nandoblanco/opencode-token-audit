@@ -156,11 +156,11 @@ Likes, tags, and notes use `session-tags.json`. `.tokens-turns-cache.json` cache
 
 ### 3. Model capacity (`getSessionStepStatus`)
 
-Live context is input + cache read + cache write from the latest token record. RPC status resolves the exact configured model key. Cumulative API-step and uncached-input counters do not drive the 75%/90% context alerts. Unknown capacity is reported as unknown, not guessed from a model name.
+Live context is input + cache read + cache write from the latest completed assistant token record after completed compaction and before any staged revert (`session_v2.revert.messageID`). Pending, retry-backoff, aborted, and failed steps are excluded from completed step counts while retaining cumulative token totals. OpenCode's native context indicator sums all five `TokenUsage.total` fields (including output and reasoning); see [HANDOFF-MEASUREMENT.md](./HANDOFF-MEASUREMENT.md) for the exact comparison and OpenCode 2.4.4/2.4.5 billing notes. RPC status resolves the exact configured model key. Cumulative API-step and uncached-input counters do not drive the 75%/90% context alerts. Unknown capacity is reported as unknown, not guessed from a model name.
 
 ### 4. Working state and evidence (`handoff.ts`)
 
-`handoff_checkpoint` stores structured working state bounded to 16,000 characters. `handoff_history` performs literal matching in the selected session and explicitly linked continuation ancestors, with at most 20 sessions, six results per page, and excerpts bounded to 900 characters. It does not search unrelated sessions or invoke a model.
+`handoff_checkpoint` stores structured working state bounded to 16,000 characters. Handoff prompts include `Previous session link: opencode://session/<id>` alongside the bare session ID (preserving Desktop deep-link navigation, TUI ID jump, and existing archive state). `handoff_history` performs literal matching across inline messages and OpenCode 2.4.4/2.4.5 `session_part` rows in the selected session and explicitly linked continuation ancestors, with at most 20 sessions, six results per page, excerpts bounded to 900 characters, and validated `opencode://session/<id>` links (`sessionLinks` and per-match `sessionLink`). It does not search unrelated sessions, unarchive sessions, or invoke a model.
 
 ### 5. UI isolation (`gui.tsx`, `gui.css`, and `tui.ts`)
 
@@ -234,12 +234,13 @@ The installed shell command is `opencode-tokens` with the same arguments. Shell 
 
 ```sh
 npm test
+npm run test:integration
 npm run build:gui
 node test/handoff-browser.mjs
 node test/tui-browser.mjs
 ```
 
-Tests cover bounded history, working-state persistence, measurements, model-capacity lookup, and RPC separation. Workspace integration fixtures retain analytics and transcript parsing coverage. Browser fixtures run real GUI code against stubbed host APIs. They do not establish live Desktop/TUI behavior or live idle-event collection. No measured cost/quality improvement is claimed.
+Tests cover bounded history, predecessor deep links, working-state persistence, measurements, model-capacity lookup, OpenCode 2.4.4/2.4.5 token/step validation, and RPC separation. `npm run test:integration` exercises the installed OpenCode v2.4.5 CLI in an isolated workspace with fail-closed local HTTP interception (no credentials or network calls). Browser fixtures run real GUI code against stubbed host APIs. They do not establish live Desktop/TUI behavior, live `opencode://session/<id>` URI activation, or live idle-event collection. No measured cost/quality improvement is claimed.
 
 `tokens-controls.test.ts` verifies all eight sorts, ordering before limits, shell argument handling, and real SQLite/sidecar tag persistence. `tui-browser.mjs` exercises the real terminal dialog component through a DOM renderer adapter at 1280 and 800 pixels, with stubbed analytics and host APIs. Its screenshots verify browser-adapter layout and keyboard flows, not native OpenTUI cell layout or host shortcut dispatch.
 

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { deriveProjectFromFolder, discoverExternalCliSessions, extractExternalSessionDetails, extractSessionDetails, loadSidecar, resolveDefaultDbPath, saveSidecar } from "./tokens.ts";
+import { deriveProjectFromFolder, discoverExternalCliSessions, extractExternalSessionDetails, extractSessionDetails, loadSessionMessages, loadSidecar, resolveDefaultDbPath, saveSidecar } from "./tokens.ts";
 export interface TokenModelRow {
   model: string;
   turns: number;
@@ -44,7 +44,6 @@ export function fetchLocalTokenStats(
   const useSidecar = !dbPath && !extOptions?.claudeDir && !extOptions?.codexDir;
   const sidecar = useSidecar ? loadSidecar() : { version: 2, sessions: {} };
   let sidecarDirty = false;
-  let msgStmt: any = null;
 
   try {
     const dbSessions = db ? (db.prepare("SELECT * FROM session_v2").all() as Array<any>) : [];
@@ -90,12 +89,7 @@ export function fetchLocalTokenStats(
             timeUpdated: s.time_updated,
           };
         } else if (db) {
-          if (!msgStmt) {
-            msgStmt = db.prepare(
-              "SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC"
-            );
-          }
-          const msgs = msgStmt.all(s.id) as Array<{ type: string; time_created: number; data: string }>;
+          const msgs = loadSessionMessages(db, s.id);
           const details = extractSessionDetails(msgs, s);
           existing = {
             smartTitle: existing?.smartTitle || s.title || "Untitled Session",

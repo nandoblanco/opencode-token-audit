@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { loadHandoffState, renderHandoffState } from "./handoff.ts";
+import { buildSessionDeepLink, loadHandoffState, renderHandoffState } from "./handoff.ts";
 import { measureHandoff } from "./measurement.ts";
 
 export interface TokenCounters {
@@ -175,6 +175,7 @@ export interface SessionStepStatus {
 
 export interface SessionHandoffResult {
   sessionId: string;
+  sessionLink?: string | null;
   shortId: string;
   title: string;
   directory: string;
@@ -452,8 +453,91 @@ export function inferProjectAndTags(
   return { project, autoTags: [...new Set(tags)] };
 }
 
+const DEBUG_TOKENS = false;
+const partTableCache = new WeakMap<DatabaseSync, boolean>();
+
+export function isCompletedAssistantStep(data: any, hasStepTokens = false): boolean {
+  if (!data || typeof data !== "object") return false;
+  if (data.error) return false;
+  if (data.finish === "error" || data.finish === "content-filter" || data.finish === "unknown") return false;
+  if (data.retry) return false;
+  if (
+    data.time &&
+    typeof data.time === "object" &&
+    data.time.created !== undefined &&
+    data.time.completed === undefined &&
+    !data.finish &&
+    !hasStepTokens &&
+    !data.tokens
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function hasSessionPartTable(db: DatabaseSync): boolean {
+  const cached = partTableCache.get(db);
+  if (cached !== undefined) return cached;
+  const row = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part' LIMIT 1")
+    .get();
+  const exists = Boolean(row);
+  partTableCache.set(db, exists);
+  return exists;
+}
+
+export function loadSessionMessages(
+  db: DatabaseSync,
+  sessionId: string,
+  typeFilter?: "assistant"
+): Array<{ id: string; type: string; time_created: number; data: string }> {
+  const sql = typeFilter
+    ? "SELECT id, type, time_created, data FROM session_message WHERE session_id = ? AND type = ? ORDER BY time_created ASC, id ASC"
+    : "SELECT id, type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC, id ASC";
+  const rows = (typeFilter ? db.prepare(sql).all(sessionId, typeFilter) : db.prepare(sql).all(sessionId)) as Array<{
+    id: string;
+    type: string;
+    time_created: number;
+    data: string;
+  }>;
+  if (!rows.length || !hasSessionPartTable(db)) return rows;
+
+  const partRows = db
+    .prepare("SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY message_id ASC, ordinal ASC")
+    .all(sessionId) as Array<{ message_id: string; data: string }>;
+  if (!partRows.length) return rows;
+
+  const partsByMessage = new Map<string, any[]>();
+  for (const part of partRows) {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(part.data);
+    } catch {
+      continue;
+    }
+    const list = partsByMessage.get(part.message_id);
+    if (list) list.push(parsed);
+    else partsByMessage.set(part.message_id, [parsed]);
+  }
+  if (!partsByMessage.size) return rows;
+
+  return rows.map((row) => {
+    if (row.type !== "assistant") return row;
+    const parts = partsByMessage.get(row.id);
+    if (!parts) return row;
+    try {
+      const data = JSON.parse(row.data);
+      const inline = Array.isArray(data.content) ? data.content : [];
+      data.content = [...parts, ...inline];
+      return { ...row, data: JSON.stringify(data) };
+    } catch {
+      return row;
+    }
+  });
+}
+
 export function extractSessionDetails(
-  messages: Array<{ type: string; time_created: number; data: string }>,
+  messages: Array<{ id?: string; type: string; time_created: number; data: string }>,
   sessionRow?: any
 ): {
   turns: TurnEntry[];
@@ -480,13 +564,32 @@ export function extractSessionDetails(
   let lastModelKey = "";
   let lastReplyAt = 0;
 
+  let revertMessageId = "";
+  if (sessionRow?.revert) {
+    try {
+      const rev = typeof sessionRow.revert === "string" ? JSON.parse(sessionRow.revert) : sessionRow.revert;
+      if (rev && typeof rev.messageID === "string") revertMessageId = rev.messageID;
+    } catch {}
+  }
+  let pastRevert = false;
+
   let currentTurn: TurnEntry | null = null;
 
   for (const row of messages) {
+    if (revertMessageId && row.id === revertMessageId) {
+      pastRevert = true;
+    }
+
     let d: any;
     try {
       d = JSON.parse(row.data);
     } catch {
+      continue;
+    }
+
+    if ((row.type === "compaction" || d.type === "compaction") && d.status === "completed") {
+      if (!pastRevert) lastStepContextTokens = 0;
+      if (DEBUG_TOKENS) console.log("tokens compaction boundary:", { id: row.id, pastRevert });
       continue;
     }
 
@@ -520,7 +623,11 @@ export function extractSessionDetails(
         models: {},
       };
     } else if (msgRole === "assistant") {
-      steps += 1;
+      const provider = d.model?.providerID || d.providerID || "unknown";
+      const model = d.model?.id || d.modelID || "unknown";
+      const modelKey = `${provider}/${model}`;
+      if (provider === "hack") continue;
+
       if (!currentTurn) {
         currentTurn = {
           turnIndex: turns.length + 1,
@@ -533,13 +640,9 @@ export function extractSessionDetails(
         };
       }
 
-      const provider = d.model?.providerID || d.providerID || "unknown";
-      const model = d.model?.id || d.modelID || "unknown";
-      const modelKey = `${provider}/${model}`;
-      if (provider === "hack") continue;
-
       const stepTokens = emptyTokens();
       let hasStepTokens = false;
+      const allowContextUpdate = !pastRevert && d.finish !== "unknown";
 
       const partsArr = Array.isArray(d.content) ? d.content : Array.isArray(d.parts) ? d.parts : [];
       for (const p of partsArr) {
@@ -562,7 +665,7 @@ export function extractSessionDetails(
           }
         } else if (p.type === "step-finish" && p.tokens) {
           const requestContext = Number(p.tokens.input || 0) + Number(p.tokens.cache?.read || 0) + Number(p.tokens.cache?.write || 0);
-          if (requestContext > 0) lastStepContextTokens = requestContext;
+          if (requestContext > 0 && allowContextUpdate) lastStepContextTokens = requestContext;
           hasStepTokens = true;
           addTokens(stepTokens, {
             input: Number(p.tokens.input || 0),
@@ -572,6 +675,13 @@ export function extractSessionDetails(
             cacheWrite: Number(p.tokens.cache?.write || 0),
           });
         }
+      }
+
+      const completedStep = isCompletedAssistantStep(d, hasStepTokens);
+      if (completedStep) {
+        steps += 1;
+      } else if (DEBUG_TOKENS) {
+        console.log("tokens skip incomplete assistant step:", { id: row.id, finish: d.finish, hasError: Boolean(d.error) });
       }
 
       const tokSource = hasStepTokens
@@ -590,7 +700,7 @@ export function extractSessionDetails(
       addTokens(sessionTokens, tokSource);
 
       const stepPromptContext = tokSource.input + tokSource.cacheRead + tokSource.cacheWrite;
-      if (!hasStepTokens && stepPromptContext > 0) {
+      if (!hasStepTokens && stepPromptContext > 0 && allowContextUpdate) {
         lastStepContextTokens = stepPromptContext;
       }
       if (modelKey && modelKey !== "unknown/unknown") {
@@ -602,13 +712,13 @@ export function extractSessionDetails(
           currentTurn.models[modelKey] = { ...emptyTokens(), turns: 0 };
         }
         addTokens(currentTurn.models[modelKey], tokSource);
-        currentTurn.models[modelKey].turns += 1;
+        if (completedStep) currentTurn.models[modelKey].turns += 1;
 
         if (!sessionModels[modelKey]) {
           sessionModels[modelKey] = { ...emptyTokens(), turns: 0 };
         }
         addTokens(sessionModels[modelKey], tokSource);
-        sessionModels[modelKey].turns += 1;
+        if (completedStep) sessionModels[modelKey].turns += 1;
       }
     }
   }
@@ -1358,16 +1468,10 @@ export function prewarmTokensCache(
         const sessions = db
           .prepare("SELECT * FROM session_v2 ORDER BY time_updated DESC")
           .all() as Array<any>;
-        let msgStmt: any = null;
         for (const s of sessions) {
           const cached = memoryTurnCache.get(s.id);
           if (cached && cached.timeUpdated === s.time_updated) continue;
-          if (!msgStmt) {
-            msgStmt = db.prepare(
-              "SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC"
-            );
-          }
-          const msgs = msgStmt.all(s.id) as Array<{ type: string; time_created: number; data: string }>;
+          const msgs = loadSessionMessages(db, s.id);
           const details = extractSessionDetails(msgs, s);
           memoryTurnCache.set(s.id, {
             timeUpdated: s.time_updated,
@@ -1432,7 +1536,6 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
   const nowMs = Date.now();
   let sessions: Array<any> = [];
   let db: DatabaseSync | null = null;
-  let msgStmt: any = null;
 
   try {
     if (hasDb) {
@@ -1470,12 +1573,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
 
     const getMessages = (sessionId: string) => {
       if (!db) db = new DatabaseSync(dbPath, { readOnly: true });
-      if (!msgStmt) {
-        msgStmt = db.prepare(
-          "SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC"
-        );
-      }
-      return msgStmt.all(sessionId) as Array<{ type: string; time_created: number; data: string }>;
+      return loadSessionMessages(db, sessionId);
     };
 
     const loadDetailsForSession = (s: any) => {
@@ -1699,7 +1797,7 @@ export function analyzeTokens(options: TokensFilterOptions = {}): TokensReport {
       globalProjectTotals[entry.project].turns += activeTurnsCount;
 
       const modelStepTotal = Object.values(activeModels).reduce((acc, m) => acc + (m.turns || 0), 0);
-      const sessionStepCount = turnScoped ? modelStepTotal : entry.tokens?.steps || modelStepTotal || activeTurnsCount;
+      const sessionStepCount = turnScoped ? modelStepTotal : entry.tokens?.steps ?? (modelStepTotal || activeTurnsCount);
       for (const tag of allSessionTags) {
         if (!globalTagCounts[tag]) {
           globalTagCounts[tag] = {
@@ -2026,10 +2124,7 @@ export function getSessionStepStatus(
 
     if (!sRow) return null;
 
-    const msgStmt = db.prepare(
-      "SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC"
-    );
-    const msgs = msgStmt.all(sRow.id) as Array<{ type: string; time_created: number; data: string }>;
+    const msgs = loadSessionMessages(db, sRow.id);
     const details = extractSessionDetails(msgs, sRow);
     const title = buildSmartTitle(sRow.title || "", details.userPrompts);
     const directory = sRow.directory || sRow.workspace_directory || sRow.root_directory || "";
@@ -2180,10 +2275,7 @@ export function buildSessionHandoff(
       throw new Error(`Session not found: ${sessionId || "latest"}`);
     }
 
-    const msgStmt = db.prepare(
-      "SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY time_created ASC"
-    );
-    const msgs = msgStmt.all(sRow.id) as Array<{ type: string; time_created: number; data: string }>;
+    const msgs = loadSessionMessages(db, sRow.id);
     const details = extractSessionDetails(msgs, sRow);
     const title = buildSmartTitle(sRow.title || "", details.userPrompts);
     const directory = sRow.directory || sRow.workspace_directory || sRow.root_directory || "";
@@ -2265,8 +2357,10 @@ export function buildSessionHandoff(
       modelContextLimit: getSessionStepStatus(sRow.id, { dbPath })?.modelContextLimit,
     });
 
+    const sessionLink = buildSessionDeepLink(sRow.id);
     const promptLines: string[] = [
       `Continuing from previous session \`${sRow.id}\` ("${title}").`,
+      ...(sessionLink ? [`Previous session link: ${sessionLink}`] : []),
       `Full handoff checkpoint saved at: \`${checkpointPath}\``,
       ...(directory ? [`Working directory: \`${directory}\``] : []),
       ...(options.note ? [`Handoff focus: ${options.note}`] : []),
@@ -2283,6 +2377,7 @@ export function buildSessionHandoff(
 
     return {
       sessionId: sRow.id,
+      sessionLink,
       shortId: formatShortSessionId(sRow.id),
       title,
       directory,

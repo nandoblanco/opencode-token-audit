@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "node:test";
 import { buildSessionHandoff, getSessionStepStatus } from "../src/tokens.ts";
-import { saveHandoffState, searchHandoffHistory } from "../src/handoff.ts";
+import { buildSessionDeepLink, saveHandoffState, searchHandoffHistory } from "../src/handoff.ts";
 import { server } from "../src/server.ts";
 
 it("preserves bounded working state and retrieves only explicit predecessor history", async () => {
@@ -130,6 +130,75 @@ it("computes prompt cache idle states (fresh, expiring, expired) and alerts only
     const lightExpired = getSessionStepStatus("ses_light", { dbPath, now: baseTime + 360_000 });
     assert.equal(lightExpired?.cacheState, "expired");
     assert.equal(lightExpired?.cacheAlert, false);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("includes opencode://session/<id> predecessor links in handoff prompt and history without unarchiving or breaking retrieval", () => {
+  assert.equal(buildSessionDeepLink("ses_old"), "opencode://session/ses_old");
+  assert.equal(buildSessionDeepLink("ses_abc.123-xyz_9"), "opencode://session/ses_abc.123-xyz_9");
+  assert.equal(buildSessionDeepLink("claude_abc123"), null);
+  assert.equal(buildSessionDeepLink("codex_abc123"), null);
+  assert.equal(buildSessionDeepLink("ses_bad/../escape"), null);
+  assert.equal(buildSessionDeepLink("ses_bad id"), null);
+  assert.equal(buildSessionDeepLink(`ses_${"a".repeat(260)}`), null);
+
+  const root = mkdtempSync(join(import.meta.dirname, "handoff-links-"));
+  const dbPath = join(root, "opencode.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec(
+    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER); " +
+      "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, time_created INTEGER, data TEXT); " +
+      "CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))"
+  );
+  const archivedAt = 1_700_000_555;
+  const session = db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?)");
+  const message = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?)");
+  const part = db.prepare("INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  session.run("ses_archived_parent", "Archived parent", root, 1000, archivedAt);
+  session.run("ses_child_next", "Child continuation", root, 2000, null);
+  message.run("m1", "ses_archived_parent", "user", 1000, JSON.stringify({ text: "Parent constraint: keep archive intact." }));
+  message.run("m2", "ses_archived_parent", "assistant", 1100, JSON.stringify({ content: [] }));
+  part.run("m2", "ses_archived_parent", 0, "text", null, 1100, 1100, JSON.stringify({ type: "text", text: "split-part-evidence verified" }));
+  const options = { dbPath, memoryDir: root };
+  try {
+    const state = {
+      goal: "Verify deep links",
+      constraints: ["Do not unarchive parent"],
+      decisions: ["Emit opencode://session/<id> alongside session IDs"],
+      verified: ["Deep link parser contract inspected"],
+      unfinished: [],
+      failures: [],
+      pendingUserRequests: [],
+      nextStep: "Inspect history output",
+    };
+    saveHandoffState("ses_archived_parent", state, options);
+    const handoff = buildSessionHandoff("ses_archived_parent", options);
+    assert.equal(handoff.sessionLink, "opencode://session/ses_archived_parent");
+    assert.match(handoff.handoffPrompt, /^Continuing from previous session `ses_archived_parent` \("Archived parent"\)\./);
+    assert.match(handoff.handoffPrompt, /Previous session link: opencode:\/\/session\/ses_archived_parent/);
+    // Checkpoint markdown keeps existing working-state content intact.
+    assert.match(handoff.markdown, /Do not unarchive parent/);
+    assert.match(handoff.markdown, /- \*\*Previous Session ID\*\*: `ses_archived_parent`/);
+
+    // Using the generated handoffPrompt as the child's first message preserves explicit predecessor linking.
+    message.run("m3", "ses_child_next", "user", 2000, JSON.stringify({ text: handoff.handoffPrompt }));
+    const found = searchHandoffHistory({ sessionId: "ses_child_next", query: "split-part-evidence" }, options);
+    assert.deepEqual(found.sessions, ["ses_child_next", "ses_archived_parent"]);
+    assert.deepEqual(found.sessionLinks, {
+      ses_child_next: "opencode://session/ses_child_next",
+      ses_archived_parent: "opencode://session/ses_archived_parent",
+    });
+    assert.equal(found.matches.length, 1);
+    assert.equal(found.matches[0].sessionId, "ses_archived_parent");
+    assert.equal(found.matches[0].sessionLink, "opencode://session/ses_archived_parent");
+    assert.equal(found.matches[0].messageId, "m2");
+
+    // Neither handoff generation nor history retrieval unarchives an archived session.
+    const row = db.prepare("SELECT time_archived FROM session_v2 WHERE id = ?").get("ses_archived_parent") as { time_archived: number };
+    assert.equal(row.time_archived, archivedAt);
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });

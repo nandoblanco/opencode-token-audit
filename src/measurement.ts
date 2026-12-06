@@ -3,17 +3,22 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { handoffDirectory } from "./handoff.ts";
-import { resolveDefaultDbPath } from "./tokens.ts";
+import { isCompletedAssistantStep, loadSessionMessages, resolveDefaultDbPath } from "./tokens.ts";
 
+const DEBUG = false;
 type Options = { dbPath?: string; memoryDir?: string };
 type Request = { messageId: string; timeCreated: number; model: string | null; input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; context: number; historyCalls: number; readCalls: number };
 
 function requests(db: DatabaseSync, sessionId: string, before?: number): Request[] {
-  const rows = db.prepare("SELECT id, time_created, data FROM session_message WHERE session_id = ? AND type = 'assistant' ORDER BY time_created ASC, id ASC").all(sessionId) as Array<{ id: string; time_created: number; data: string }>;
+  const rows = loadSessionMessages(db, sessionId, "assistant");
   const result: Request[] = [];
   for (const row of rows) {
     if (before !== undefined && row.time_created > before) continue;
     const data = JSON.parse(row.data);
+    if (!isCompletedAssistantStep(data)) {
+      if (DEBUG) console.log("measurement skip incomplete step:", { sessionId, messageId: row.id, finish: data.finish });
+      continue;
+    }
     const t = data.tokens;
     if (!t || !(t.input + t.output + (t.cache?.read ?? 0) + (t.cache?.write ?? 0) > 0)) continue;
     const tools = (data.content ?? []).filter((part: any) => part.type === "tool");

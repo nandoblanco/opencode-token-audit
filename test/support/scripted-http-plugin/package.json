@@ -1,0 +1,9 @@
+{
+  "name": "tokens-scripted-http-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./index.mjs"
+  }
+}

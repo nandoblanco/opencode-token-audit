@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 (2026-12-05)
+
+- Hydrated OpenCode 2.4.4/2.4.5 split `session_part` rows ahead of inline `session_message.data.content` across analytics, summaries, handoff excerpts/history, and measurement collection (`src/tokens.ts`, `src/handoff.ts`, `src/measurement.ts`, `src/summary.ts`).
+- Excluded pending/streaming, retry-backoff, aborted, error, `content-filter`, and `finish: "unknown"` assistant steps from completed step counts (`steps`, per-model `turns`) and handoff measurement windows while preserving billed tokens on failed steps in cumulative totals; reset live context at completed `compaction` and staged `session_v2.revert.messageID` boundaries (`src/tokens.ts`, `src/measurement.ts`).
+- Added validated `opencode://session/<id>` predecessor links (`buildSessionDeepLink`, re-exported from `src/index.ts`) on line 2 of `handoffPrompt` and in `handoff_history` output (`sessionLinks` and `matches[].sessionLink`) alongside bare session IDs, without changing checkpoint content, retrieval boundaries, or archive state (`src/handoff.ts`, `src/tokens.ts`, `src/index.ts`).
+- Added OpenCode 2.4.4/2.4.5 validation unit tests (`test/tokens-validation.test.ts`), handoff deep-link tests (`test/handoff.test.ts`), an isolated fail-closed OpenCode v2.4.5 CLI integration suite (`npm run test:integration` via `test/support/scripted-http-plugin/` and `test/integration/opencode-245.integration.test.ts`), and documented context/billing semantics in `HANDOFF-MEASUREMENT.md` and `README.md`.
+
 ## 0.1.4 (2026-12-01)
 
 - Renamed the GitHub repository, package, server/TUI/RPC identity, and installer to `opencode-token-audit`. Kept `/tokens`, `/handoff`, the `opencode-tokens` executable, and existing configuration/data paths unchanged. Rebuilt the Desktop GUI bundle for the new RPC identity.

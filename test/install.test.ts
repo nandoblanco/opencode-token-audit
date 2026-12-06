@@ -5,6 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { installPlugin } from "../cli.js";
 
+const { version: currentVersion } = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+);
+
 test("installPlugin writes V2 plugin entry into opencode.jsonc only and preserves comments", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-token-audit-cfg-"));
   const tmpOpts = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-token-audit-opts-"));
@@ -55,7 +59,7 @@ test("installPlugin replaces legacy package and local entries while preserving o
       assert.ok(updated.includes("// Keep opencode-local-tokens comment"));
       const parsed = JSON.parse(updated.replace(/\/\/[^\n]*/g, ""));
       const expected = entry.startsWith("{")
-        ? { package: "@nandoblanco/opencode-token-audit@0.1.4", options: { cacheAlerts: true, note: "opencode-local-tokens" } }
+        ? { package: `@nandoblanco/opencode-token-audit@${currentVersion}`, options: { cacheAlerts: true, note: "opencode-local-tokens" } }
         : "@nandoblanco/opencode-token-audit";
       assert.deepEqual(parsed.plugins, ["other-plugin", expected]);
       assert.equal((await installPlugin({ configDir: tmpDir })).serverStatus, "already-present");
@@ -77,7 +81,7 @@ test("installPlugin migrates pinned npm and GitHub targets to the current releas
     ]) {
       fs.writeFileSync(file, JSON.stringify({ plugins: [{ package: legacy, options: { cacheAlerts: true } }] }));
       assert.equal((await installPlugin({ configDir: tmpDir })).serverStatus, "updated");
-      const target = /[@#](?:0|latest|v)/.test(legacy) ? "@nandoblanco/opencode-token-audit@0.1.4" : "@nandoblanco/opencode-token-audit";
+      const target = /[@#](?:0|latest|v)/.test(legacy) ? `@nandoblanco/opencode-token-audit@${currentVersion}` : "@nandoblanco/opencode-token-audit";
       assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).plugins, [{ package: target, options: { cacheAlerts: true } }]);
     }
     for (const plugins of [

@@ -51,13 +51,15 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.handoffTest);
   assert.equal(await page.evaluate(() => window.testIntervals.includes(1000)), true);
-  const fixture = { shortId: "fixture", count: 2, checkpointPath: "fixture-checkpoint.md", handoffPrompt: "Continuing from previous session `ses_fixture`.\nRead the handoff checkpoint before acting.\nUse handoff_history with a narrow query." };
+  const fixture = { shortId: "fixture", count: 2, checkpointPath: "fixture-checkpoint.md", sessionLink: "opencode://session/ses_fixture", handoffPrompt: "Continuing from previous session `ses_fixture`.\nPrevious session link: opencode://session/ses_fixture\nRead the handoff checkpoint before acting.\nUse handoff_history with a narrow query." };
   await page.evaluate(value => { window.fixtureHandoff = value; }, fixture);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 720 });
     await page.locator("#cmd-handoff").click();
     await page.getByText("Handoff saved and copied", { exact: false }).waitFor();
-    assert.equal(await page.evaluate(() => window.handoffTest.copied), fixture.handoffPrompt);
+    const copied = await page.evaluate(() => window.handoffTest.copied);
+    assert.equal(copied, fixture.handoffPrompt);
+    assert.match(copied, /Previous session link: opencode:\/\/session\/ses_fixture/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: `.screenshots/handoff-command-${width}.png`, fullPage: true });
   }
@@ -111,6 +113,26 @@ try {
   }
   await page.getByRole("button", { name: "Dismiss cache alert" }).click();
   assert.equal(await page.locator(".olu-composer-alert").count(), 0);
+
+  // Post-compaction status (liveContextTokens reset to 0) keeps the heavy-context alert hidden even on a new turn timestamp.
+  await page.evaluate(() => {
+    window.handoffTest.status = {
+      ...window.handoffTest.status,
+      liveContextTokens: 0,
+      handoffPct: 0,
+      statusReason: "Ctx 0/200,000",
+      lastReplyAt: Date.now() - 420_000,
+      timeUpdated: Date.now() - 420_000,
+      idleMs: 420_000,
+      cacheState: "idle",
+      cacheAlert: false,
+    };
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(5500);
+  assert.equal(await page.locator(".olu-composer-alert").count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.screenshot({ path: ".screenshots/cache-post-compaction-1280.png", fullPage: true });
   assert.deepEqual(errors, []);
   console.log("PASS: cache banners and clocks disabled for omitted/false/string options; boolean true opts in; manual handoff works by default; enabled alert/dismiss/error flows pass at 1280/390 without overflow or console errors. Host RPC and clipboard are stubbed.");
 } finally {
