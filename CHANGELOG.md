@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6 (2026-12-22)
+
+- Wait for asynchronous session-tab registration before reopening a hidden panel, cancel stale recovery, and bound retries with a user-facing error.
+
+- Register a missing session tab without requesting focus and reopen the selected panel when Desktop 2.4.6 cannot open the side region through `review.toggle`; removed temporary Desktop diagnostic logging.
+
+- Worked around Desktop 2.4.6 preview sessions (where host `ctx.layout.open` selects the panel tab as `"active"` without opening `#review-panel`) by invoking `review.toggle` only when `#review-panel` is still `aria-hidden="true"` (`src/gui.tsx`, `dist/gui-experimental.cjs`).
+
+- Legacy GUI compatibility is verified through OpenCode Desktop 2.4.6. Desktop 2.6.0 and later require the `plugin.toml` Psychoscript GUI contract; the server and TUI entrypoints remain separate.
+
 ## 0.1.5 (2026-12-05)
 
 - Hydrated OpenCode 2.4.4/2.4.5 split `session_part` rows ahead of inline `session_message.data.content` across analytics, summaries, handoff excerpts/history, and measurement collection (`src/tokens.ts`, `src/handoff.ts`, `src/measurement.ts`, `src/summary.ts`).

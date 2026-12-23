@@ -9,6 +9,8 @@
 
 *Note: Previews were rendered in headless Chromium via Playwright from the plugin's actual Desktop (`dist/gui-experimental.cjs`) and TUI (`src/tui.ts`) UI code using synthetic fixture data and a simulated host frame, rather than captured from a live OpenCode window or terminal.*
 
+> **Compatibility notice:** The legacy Electron GUI bundle is verified with OpenCode Desktop 2.4.1 through 2.4.6. OpenCode Desktop 2.6.0 and later require the `plugin.toml` Psychoscript GUI contract and do not load this legacy `.cjs` GUI bundle. The server and TUI entrypoints remain available independently.
+
 Handoff connects that audit to the next step: continuing work when a conversation has grown large or is nearing the model's context limit. Token totals show where tokens went; context status shows how much of the current model's capacity the latest request used. When you choose to move to a fresh session, handoff carries forward a structured checkpoint of the goal, decisions, constraints, unfinished work, and next action, with bounded retrieval from linked predecessor sessions instead of requiring the entire transcript up front. The aim is to preserve useful working context without carrying every old exchange into the new conversation. Handoff is manual, preparation uses model tokens, and lower token costs are not guaranteed.
 
 ## Background
